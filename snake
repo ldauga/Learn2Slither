@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+
+from env import SnakeEnv
+from agent_qtable import QTableAgent
+
+def print_vision(vision):
+    for row in vision:
+        line = ""
+        for c in row:
+            line += (c if c is not None else " ")
+        print(line)
+    print("-----")
+
+def run_headless(args) -> int:
+    env = SnakeEnv()
+    agent = QTableAgent()
+
+    if args.load:
+        agent.load(args.load)
+        print(f"Load trained model from {args.load}")
+
+    best_len = 0
+    best_dur = 0
+
+    for ep in range(1, args.sessions + 1):
+        vision = env.reset()
+        done = False
+        steps = 0
+
+        while not done:
+            action = agent.act(vision, greedy=args.dontlearn)
+            next_vision, reward, done, info = env.step(action)
+            
+            if not args.dontlearn:
+                agent.learn(vision, action, reward, next_vision, done)
+
+            vision = next_vision
+            steps += 1
+
+        if not args.dontlearn:
+            agent.end_episode()
+
+        best_len = max(best_len, info.length)
+        best_dur = max(best_dur, steps)
+
+    print(f"Game over, max length = {best_len}, max duration = {best_dur}")
+
+    if args.save:
+        os.makedirs(os.path.dirname(args.save) or ".", exist_ok=True)
+        agent.save(args.save)
+        print(f"Save learning state in {args.save}")
+
+    return 0
+
+def run_visual(args) -> int:
+    import tkinter as tk
+    from ui_train import TrainUI
+
+    root = tk.Tk()
+    ui = TrainUI(root, total_sessions=args.sessions, dontlearn=args.dontlearn)
+
+    if args.load:
+        ui.agent.load(args.load)
+        print(f"Load trained model from {args.load}")
+
+    if args.step_by_step:
+        ui.running = False
+        ui.step_by_step = True
+        ui._cancel_schedule()
+        ui.draw()
+
+    def on_close():
+        if args.save:
+            os.makedirs(os.path.dirname(args.save) or ".", exist_ok=True)
+            ui.agent.save(args.save)
+            print(f"Save learning state in {args.save}")
+        root.destroy()
+
+    root.protocol("WM_DELETE_WINDOW", on_close)
+    root.mainloop()
+
+    print(f"Game over, max length = {ui.best_len}, max duration = {ui.best_steps}")
+    return 0
+
+def main():
+    p = argparse.ArgumentParser(prog="snake")
+
+    p.add_argument("-sessions", type=int, default=10)   
+    p.add_argument("-save", type=str, default=None)
+    p.add_argument("-load", type=str, default=None)
+    p.add_argument("-visual", choices=["on", "off"], default="on")
+    p.add_argument("-dontlearn", action="store_true")
+    p.add_argument("-step-by-step", action="store_true")
+
+    # optional: show vision/action in terminal even in headless
+    p.add_argument("-visual-terminal", action="store_true",
+                  help="Print vision+actions in terminal (mostly for debugging)")
+
+    args = p.parse_args()
+
+    if args.visual == "off":
+        return run_headless(args)
+    return run_visual(args)
+
+if __name__ == "__main__":
+    raise SystemExit(main())
